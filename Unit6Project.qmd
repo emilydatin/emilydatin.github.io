@@ -1,0 +1,170 @@
+---
+title: "Mapping the Wild"
+subtitle: "Emily Datin"
+format:
+  html:
+    embed-resources: true
+execute:
+  echo: true
+  warning: true
+  message: true
+  error: true
+---
+
+## Intro
+We all have that one friend who just can't get enough of the rugged terrain, gaining thousands of feet in elevation just for the payoff of a beautiful view, or maybe we are that one friend. In any case, many people across the nation enjoy hiking, and there are countless places to hike across the U.S., many of these places being national parks. We know that some trails are better than others, but what exactly makes them superior?
+
+Many factors play into the enjoyability of a hike, but the most prominent are the presence of a waterfall, and the presence of a view combined with the type of route. Different kinds of routes, such as loop or out and back, change the percieved need for a good view to make the hike enjoyable.
+
+Based on this study, I have concluded that, out of all the national parks in the United States, the one with the best overall hiking experience is Fort Pickens National Park. Why is that, you might ask? And to that I say, read on.
+
+```{r}
+library(tidyverse)
+library(emmeans)
+trails_data<-jsonlite::fromJSON("all_trails.json")
+trails_data<-trails_data%>%
+    mutate(length_feet=0.3048*length_meters)%>%
+    mutate(elevation_gain_feet=0.3048*elevation_gain_meters)
+```
+
+## Model Specs & Interaction Analysis
+
+I will create a model to see what factors contribute the most to a trail's average rating. I am including the following variables:
+
+1) Park name, so that we can differentiate between the parks,
+2) Route type x views, to examine the relationship between what kind of trail it is and whether it has views, and their impact on the rating,
+3) Difficulty rating, as that could greatly affect the enjoyability,
+4) Length and elevation gain, because both of those are large considerations when going on a hike,
+5) Waterfall, view, and wildlife, as the presence or absence of a waterfall, a view, or wildlife could impact hikers' experience and enjoyability of the trail
+```{r}
+trails_mod<-lm(average_rating~park_name+route_type*has_views+difficulty_rating+length_feet+elevation_gain_feet+has_waterfall+has_wildlife+has_views, data=trails_data)
+```
+
+## Decoding the Model
+
+I have made the assumption that the interaction of route type and views is statistically meaningful, but I will test it out here to make sure. I will use an alpha level of 0.05.
+```{r}
+car::Anova(trails_mod, type=2)
+```
+
+The p-value given for route_type:has_views is 0.0489, which is just under the threshold of our alpha level. This shows that there is a statistical significance to the interaction between route type and views.
+
+Now I will run a test to see if a trail that is in the format of a loop has an advantage over an out and back trail.
+```{r}
+emmeans(trails_mod, specs=~route_type)
+```
+
+The means for loop vs out and back suggest that, while holding all other variables constant, loop does maintain an advantage over out-and-back. However, the confidence intervals have some overlap, meaning that the means might not actually be different.
+
+The following is a pairwise comparison with a Tukey adjustment of the route type, so that we can see if there is an actual statistical difference between loop and out and back. I will use an alpha level of 0.05.
+```{r}
+route_pairwise<-emmeans(
+  trails_mod,
+  specs=pairwise~route_type,
+  adjust="tukey"
+)
+trails_pairwise
+```
+
+The estimate for loop vs. out and back is 0.149, and the p-value is 0.0256, which is below our alpha level. This means that we reject the null hypothesis and conclude that there is an advantage to having a loop layout over an out and back layout. People enjoy hiking trails that go in a loop more than going to the place and coming back on the same trail.
+
+I want to see now how much of a difference the addition of waterfalls, wildlife, and views makes on the average rating, while holding all other features constant.
+
+**Waterfall:**
+```{r}
+emmeans(
+  trails_mod,
+  specs=~has_waterfall
+)
+```
+
+The observed difference in rating for trails that have waterfalls vs those that don't is +0.21 in favor of those with waterfalls. There is a small overlap in the confidence intervals, with the upper limit of no waterfalls being 4.27 and the lower limit of waterfalls being 4.22, suggesting that there may be no difference at all in ratings based on the presence of a waterfall. However, with the overlap being so small, it is unlikely that there is no actual difference.
+
+**Wildlife:**
+```{r}
+emmeans(
+  trails_mod,
+  specs=~has_wildlife
+)
+```
+
+The difference of mean ratings for trails with and without wildlife is 0.13, with trails that have wildlife being higher than those without, though there is a large overlap with the confidence intervals, suggesting that there might be no difference at all in average rating based on wildlife alone.
+
+**Views:**
+```{r}
+views_means<-emmeans(
+  trails_mod,
+  specs=~has_views
+)
+views_means
+```
+
+The observed means for trails with and without veiws are 0.01 different from each other, with a slight advantage toward those with views. This observation is likely not reliable, because the confidence interval for trails with views is entirely inside of the confidence interval for those without views, as shown in the following plot.
+
+```{r}
+plot(views_means)
+```
+
+Because of this, we cannot conclude that there is a difference in average rating between trails with views and those without, while holding all other predictors constant.
+
+I believe there may be some significance, though, in the interaction between route type and views, so I will test that out next.
+```{r}
+route_views_means<-emmeans(
+  trails_mod,
+  specs = ~route_type*has_views
+)
+route_views_means
+plot(route_views_means)
+```
+
+Based on this graph, we can see that there is some significant differences with the intraction of route type and views. For example, point to point format (both with and without views) maintains a great advantage over out and back format without views.
+
+The landmark that yields the highest reward in terms of trail rating is a waterfall. If a trail has a waterfall, it is expected to have an average rating that is 0.21 points higher than one exactly like it without a waterfall.
+
+## Adjusting Park Leaderboards
+
+Because there are so many factors at play, it is not accurate or ethical to compare parks by their raw average review scores. Some parks have mostly easy trails, while others have mostly difficult trails, which can cause raw scores to be vastly different, even though in reality they should have the same scores.
+
+```{r}
+park_means<-emmeans(trails_mod,
+  specs=~park_name, type="response")%>%
+    as.data.frame()
+ranked_park_table<-park_means%>%
+  arrange(desc(emmean))
+head(ranked_park_table)
+```
+
+Based on this adjusted ranking, Fort Pickens National Park is the "gold standard" for trail experience across all national parks. This means that, keeping all other trail factors constant, Fort Pickens has the greatest average trail experience with hikers.
+
+## Assumption Testing
+
+I will now check to make sure our model fits our LINE assumptions.
+
+**Linearity**
+```{r}
+trails_mod_augmented<-broom::augment(trails_mod)
+
+trails_mod_augmented%>%
+  ggplot(aes(x=.fitted, y=.resid))+
+  geom_point()+
+  geom_hline(yintercept=0)+
+  geom_smooth(se=FALSE)
+
+```
+
+With the line of best fit right at y=0, we can assume that this model is relatively linear.
+
+**Independence**
+We cannot assume that all data points are independent of one another, as some hikers travel all over the place and leave reviews at all the places they visit, so their reviews can be influenced by their past trips. Because of this, the independence assumption is not met.
+
+**Normality**
+To check normality, I will make a density plot to see if the data is skewed at all.
+```{r}
+ggplot(data=trails_mod_augmented, aes(x=.resid))+
+  geom_density()
+```
+
+The data is mostly normal, centered around 0, but it is slightly skewed to the left. It does not look to be so skewed that it will violate the normality assumption.
+
+**Equal Spread**
+Referring to the plot used for assessing linearity, we can see that the residuals have a roughly constant variance. They are spread more positively at the beginning and continue in a downward trend, but are spread roughly the same through the entire plot.
